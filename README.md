@@ -1,249 +1,200 @@
-# MailRadar — Developer Outreach Intelligence Platform
+<div align="center">
 
-<p align="center">
-  <strong>An ethical, self-hostable intelligence platform for discovering relevant open-source projects, identifying explicitly published maintainer contacts with strict provenance, and managing human-approved personalized collaboration outreach.</strong>
-</p>
+# MailRadar
 
----
+**Ethical, self-hostable developer outreach intelligence platform with strict provenance, SSRF hardening, and mandatory human-in-the-loop approval.**
 
-## 1. Product Overview
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg?style=flat-square)](LICENSE)
+[![CI](https://github.com/ashishsinghbora/MailRadar/actions/workflows/ci.yml/badge.svg)](https://github.com/ashishsinghbora/MailRadar/actions/workflows/ci.yml)
+[![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](pyproject.toml)
+[![Next.js](https://img.shields.io/badge/Next.js-15.5-000000?style=flat-square&logo=next.js&logoColor=white)](apps/web/package.json)
+[![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?style=flat-square&logo=docker&logoColor=white)](docker-compose.yml)
 
-**MailRadar** helps developers, engineering leaders, and open-source organizations discover relevant repositories, inspect permitted official project documentation, extract explicitly published professional contacts, verify DNS/MX deliverability, and coordinate outreach campaigns with **mandatory human approval**.
+[Architecture](ARCHITECTURE.md) • [Quick Start](#installation--quick-start) • [CLI](#cli-usage) • [Docker](#docker-compose-deployment) • [Security](#security--compliance) • [Privacy](PRIVACY.md)
 
-MailRadar is designed with an ethical foundation:
-- **Zero Indiscriminate Scraping**: Only official GitHub repositories, READMEs, CONTRIBUTING guidelines, and permitted project websites are inspected.
-- **Strict Provenance**: Every single contact retains its exact source URL, category, extraction timestamp, and verbatim evidence snippet.
-- **Mandatory Human-in-the-Loop**: Automated bulk mailing is prohibited. Every message draft must be reviewed and individually approved before sending.
-- **Guaranteed Suppression**: Permanent suppression list enforcement and one-click unsubscription mechanisms protect recipient preferences.
-- **SSRF Hardened**: Built-in network boundary filters block loopback, RFC 1918 private subnets, and cloud metadata access.
+</div>
 
 ---
 
-## 2. Architecture Overview
+> [!WARNING]
+> **Known build issue (`apps/web`):** The root `.gitignore` currently contains bare `lib/` (Python rule), which prevented `apps/web/src/lib/` from being committed. As a result, `npm run build` in `apps/web` fails with `Module not found: Can't resolve '@/lib/api'`. Backend tests pass on `main` after fixing `backend/core/ssrf.py`.
 
-MailRadar is structured as a modular monolith with asynchronous execution capabilities:
+---
+
+## Overview
+
+**MailRadar** helps developers and open-source teams discover relevant repositories, inspect permitted documentation, extract explicitly published maintainer contacts with verbatim provenance, verify DNS/MX deliverability, and manage collaboration outreach behind a **mandatory human approval gate**.
+
+---
+
+## Architecture
 
 ```mermaid
 flowchart TD
-    subgraph Clients
-        Web["Next.js 14 Dashboard\n(TypeScript, Tailwind, Lucide)"]
-        CLI["Typer Linux CLI\n(Rich Output)"]
+    subgraph Clients["Clients"]
+        Web["Next.js 15.5 Dashboard\n(apps/web)"]
+        CLI["Typer CLI\n(apps/cli)"]
     end
 
-    subgraph API & Core
-        FastAPI["FastAPI REST API v1\n(JWT Auth, SSRF Guards, Audit Logger)"]
-        Discovery["Discovery Engine\n(GitHub Adapter, Website Crawler)"]
-        Extraction["Extraction & Relevance Engine\n(Strict Regex, Context Window)"]
-        Verification["Verification Pipeline\n(Syntax, Domain, DNS/MX)"]
-        Suppression["Suppression Engine\n(Global & Org List, Opt-Out)"]
-        CampaignMgr["Outreach & Approval Queue\n(Human Gate, Template Engine)"]
-        Providers["Provider Abstraction\n(Sandbox Safe Mode, SMTP)"]
+    subgraph Backend["FastAPI Backend (backend/)"]
+        API["REST API v1\n(JWT Auth & Audit Log)"]
+        SSRF["SSRF Guard\n(backend/core/ssrf.py)"]
+        Discovery["Discovery Engine\n(GitHub & Website Adapters)"]
+        Extract["Extraction & Verification\n(Regex, Provenance, DNS/MX)"]
+        Suppress["Suppression Gate\n(Global & Org Opt-Out)"]
+        Campaign["Campaign & Approval Queue\n(Human Gate, Templates)"]
+        Providers["Delivery Providers\n(Sandbox default / SMTP)"]
     end
 
-    subgraph Storage Layer
-        DB[(PostgreSQL / SQLite Dual Engine\nSQLAlchemy 2.0 + Alembic)]
-        Audit[(Immutable Security Audit Log)]
+    subgraph Storage["Persistence"]
+        DB[("PostgreSQL 16 / SQLite\nSQLAlchemy 2.0 + Alembic")]
+        Redis[("Redis 7 (Compose)")]
     end
 
-    Web --> FastAPI
-    CLI --> FastAPI
-    FastAPI --> Discovery
-    FastAPI --> Extraction
-    FastAPI --> Verification
-    FastAPI --> Suppression
-    FastAPI --> CampaignMgr
-    CampaignMgr --> Providers
-    FastAPI --> DB
-    FastAPI --> Audit
+    Web --> API
+    CLI --> API
+    API --> Discovery
+    Discovery --> SSRF
+    Discovery --> Extract
+    Extract --> DB
+    API --> Campaign
+    Campaign --> Suppress
+    Campaign --> Providers
+    API --> DB
+```
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for deep design details.
+
+---
+
+## Technology Stack
+
+| Layer | Technology | Implementation |
+| :--- | :--- | :--- |
+| Web Dashboard | Next.js `^15.5.31`, React `18.3`, TypeScript `5.6`, Tailwind CSS `3.4`, Framer Motion, Lucide | `apps/web/` |
+| Backend API | Python `>=3.11`, FastAPI, Pydantic v2, SQLAlchemy `2.0`, Alembic | `backend/` |
+| CLI | Typer, Rich | `apps/cli/main.py` (`mailradar` script) |
+| Database / Queue | PostgreSQL 16 (prod), SQLite (dev/test), Redis 7 | `migrations/`, `docker-compose.yml` |
+| Parsing & Auth | HTTPX, BeautifulSoup4, `pyjwt`, `passlib[bcrypt]`, `cryptography` | `backend/discovery/`, `backend/core/` |
+| Delivery | Sandbox (default safe mode), SMTP | `backend/providers/` |
+| Testing | pytest, pytest-asyncio, FastAPI TestClient | `tests/` |
+
+---
+
+## Project Structure
+
+```text
+MailRadar/
+├── .github/workflows/ci.yml    # Backend pytest & frontend build workflows
+├── apps/
+│   ├── cli/                    # Typer CLI entrypoint
+│   └── web/                    # Next.js 15.5 dashboard
+├── backend/                    # FastAPI app, discovery, extraction, SSRF guard, campaigns, providers
+├── migrations/                 # Alembic migrations
+├── scripts/                    # Helper scripts
+├── tests/                      # Unit & integration pytest suites
+├── docker-compose.yml          # PostgreSQL, Redis, backend, frontend
+├── Dockerfile.backend
+├── Dockerfile.frontend
+├── mailradar-cli               # One-command CLI wrapper
+├── mailradar-web               # One-command web + API launcher
+├── Makefile
+└── pyproject.toml
 ```
 
 ---
 
-## 3. Technology Stack
+## Installation & Quick Start
 
-- **Web Dashboard**: Next.js 14, React 18, TypeScript, Tailwind CSS, Lucide icons, Framer Motion
-- **Backend REST API**: Python 3.12+, FastAPI, Pydantic v2, SQLAlchemy 2.0, Alembic
-- **Linux CLI**: Python Typer, Rich
-- **Database**: PostgreSQL 16 (production), SQLite (local dev & testing)
-- **Queue & Workers**: Redis 7, Celery / Async workers
-- **Discovery & Parsing**: GitHub REST API, BeautifulSoup4, HTTPX
-- **Delivery Providers**: Sandbox Provider (default safe mode), SMTP Provider
-- **Testing**: Pytest, TestClient, HTTPX
+### One-Command Launchers
 
----
-
-## 4. Quickstart: One-Command Execution
-
-MailRadar provides simple one-command launchers:
-
-### 4.1. Run the Web-Based Version (Dashboard + API)
 ```bash
-./mailradar-web
-# or
-make web
-# or
-mailradar web
-```
-This single command automatically starts both the **FastAPI REST API** and the **Next.js Web Dashboard**:
-- **Web Dashboard**: `http://localhost:3000`
-- **REST API & Swagger Docs**: `http://localhost:8000/docs`
+# Web dashboard (http://localhost:3000) + FastAPI backend (http://localhost:8000/docs)
+./mailradar-web   # or: make web
 
-### 4.2. Run the Linux CLI Version
-```bash
+# CLI diagnostics
 ./mailradar-cli doctor
-# or
-./mailradar-cli --help
-# or
-make cli
 ```
 
----
+### Manual Backend Setup
 
-## 5. Manual Setup Guide (Alternative)
-
-### 5.1. Prerequisites
-- Python 3.12, 3.13, or 3.14
-- Node.js v20+ with npm
-- Git
-
-### 5.2. Backend Setup
 ```bash
-# Clone the repository
 git clone https://github.com/ashishsinghbora/MailRadar.git
 cd MailRadar
-
-# Create and activate Python virtual environment
 python3 -m venv .venv
 source .venv/bin/activate
-
-# Install backend in editable mode with dev dependencies
-pip install -e .[dev]
-
-# Configure environment variables
+pip install -e ".[dev]"
 cp .env.example .env
-
-# Run database migrations
 alembic upgrade head
-
-# Start FastAPI development server
 uvicorn backend.api.main:app --host 0.0.0.0 --port 8000 --reload
 ```
-API Documentation will be live at `http://localhost:8000/docs`.
 
-### 5.3. Frontend Setup
+### Manual Frontend Setup
+
 ```bash
-# In a new terminal:
 cd apps/web
-npm install
+npm ci
 npm run dev
 ```
-The Web Dashboard will be accessible at `http://localhost:3000`.
+
+*(Requires restoring the gitignored `apps/web/src/lib/` directory to build; see warning above.)*
 
 ---
 
-## 6. Linux CLI Usage
-
-MailRadar provides a rich Typer-based CLI for developer workflows:
+## CLI Usage
 
 ```bash
-# System Diagnostics & Health Check
 ./mailradar-cli doctor
-
-# Initialize Organization Configuration
 mailradar config init
-
-# Discover Repositories & Maintainers via GitHub
 mailradar discover github "distributed consensus" --limit 5
-
-# View Discovered Projects
 mailradar projects list
 mailradar projects show <project_id>
-
-# Manage Professional Contacts
 mailradar contacts list
 mailradar contacts show <contact_id>
 mailradar contacts sources <contact_id>
 mailradar contacts export --format csv
-
-# Manage Outreach Campaigns & Approval Queue
 mailradar campaign create "Mesh Maintainers Outreach"
 mailradar campaign preview <campaign_id>
 mailradar campaign approve <recipient_id>
 mailradar campaign status <campaign_id>
-
-# View Suppression List
 mailradar suppression list
 ```
 
 ---
 
-## 6. Docker Compose Deployment
-
-To deploy the entire production stack (PostgreSQL, Redis, FastAPI Backend, and Next.js Web Dashboard):
+## Docker Compose Deployment
 
 ```bash
 docker compose up --build -d
-```
-
-- **Web Dashboard**: `http://localhost:3000`
-- **Backend API & Swagger**: `http://localhost:8000/docs`
-- **PostgreSQL**: `localhost:5432`
-- **Redis**: `localhost:6379`
-
-To view logs:
-```bash
 docker compose logs -f backend
 ```
 
----
-
-## 7. Security & Compliance Architecture
-
-MailRadar adheres to strict security standards:
-- **SSRF Defense**: Automatically inspects destination IP addresses and blocks private ranges (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), loopback (`127.0.0.0/8`), link-local / cloud metadata (`169.254.169.254`), and IPv6 equivalents.
-- **Credential Encryption**: Connected provider API keys and tokens are encrypted at rest using Fernet symmetric encryption.
-- **Human Approval Gate**: Outreach cannot be sent without human review. The campaign execution engine hard-blocks unapproved recipient entries.
-- **Suppression Gate**: Checks both global blocklists and organization suppression entries before every message is formatted or transmitted.
-- **Audit Logging**: Every administrative action, authentication attempt, discovery execution, and campaign dispatch is preserved in an immutable audit ledger.
+Services: Web (`:3000`), Backend API & Swagger (`:8000/docs`), PostgreSQL (`:5432`), Redis (`:6379`).
 
 ---
 
-## 8. Running Automated Tests
+## Security & Compliance
 
-Run the full Pytest test suite:
+- **SSRF protection (`backend/core/ssrf.py`):** Blocks private RFC 1918 subnets, loopback, link-local / cloud metadata (`169.254.169.254`), multicast, reserved ranges, RFC 6052 NAT64, **and IPv4-mapped IPv6 addresses (`::ffff:127.0.0.1`)**. Also rejects embedded URL credentials and non-HTTP(S) schemes.
+- **Dependency security:** `apps/web` upgraded to `next@^15.5.31` (0 critical Dependabot alerts).
+- **Mandatory human approval & suppression:** Bulk unattended sending is blocked; suppression lists are checked before dispatch.
+- **Credential protection:** Provider API keys/tokens encrypted at rest via Fernet.
+- See [SECURITY.md](SECURITY.md) and [PRIVACY.md](PRIVACY.md).
+
+---
+
+## Testing
+
 ```bash
 pytest -v
 ```
 
-Run test suite with coverage:
-```bash
-pytest --verbose tests/
-```
-
-Test categories:
-- `tests/unit/test_ssrf.py`: SSRF boundaries, private IP blocking, safe URL validation.
-- `tests/unit/test_extractor.py`: Strict email regex extraction, noise filtering, relevance scoring.
-- `tests/unit/test_verifier.py`: Syntax checking, disposable domain detection, DNS MX lookup.
-- `tests/unit/test_suppression.py`: Global and organization suppression, unsubscribe token decoding.
-- `tests/unit/test_renderer.py`: Template interpolation, Markdown to HTML rendering.
-- `tests/unit/test_cli.py`: Typer CLI command execution and exit code assertions.
-- `tests/integration/test_api.py`: FastAPI endpoints, registration, login, projects, contacts export.
-- `tests/integration/test_campaigns.py`: Full campaign lifecycle, mandatory human approval gate, sandbox delivery, idempotency duplicate prevention.
+Covers SSRF boundaries, extraction/provenance, verification, suppression, template rendering, CLI commands, REST API integration, and campaign approval lifecycle.
 
 ---
 
-## 9. Documentation
+## Documentation & License
 
-- [System Architecture](ARCHITECTURE.md)
-- [Developer Setup & Guide](DEVELOPMENT.md)
-- [Product Roadmap](ROADMAP.md)
-- [Changelog](CHANGELOG.md)
-- [Security Policy](SECURITY.md)
-- [Privacy & Ethical Standards](PRIVACY.md)
-- [Contributing Guidelines](CONTRIBUTING.md)
+- [ARCHITECTURE.md](ARCHITECTURE.md) • [DEVELOPMENT.md](DEVELOPMENT.md) • [ROADMAP.md](ROADMAP.md) • [CHANGELOG.md](CHANGELOG.md) • [CONTRIBUTING.md](CONTRIBUTING.md) • [SECURITY.md](SECURITY.md) • [PRIVACY.md](PRIVACY.md)
 
----
-
-## 10. License
-
-MailRadar is open-source software licensed under the [Apache-2.0 License](LICENSE).
+Licensed under the [Apache License 2.0](LICENSE).
