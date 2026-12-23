@@ -1,7 +1,7 @@
 import ipaddress
 import socket
 from urllib.parse import urlparse
-from typing import List
+from typing import List, Union
 
 
 class SSRFSecurityError(ValueError):
@@ -9,7 +9,9 @@ class SSRFSecurityError(ValueError):
     pass
 
 
-FORBIDDEN_NETWORKS: List[UnionNetwork] = [
+NetworkType = Union[ipaddress.IPv4Network, ipaddress.IPv6Network]
+
+FORBIDDEN_NETWORKS: List[NetworkType] = [
     ipaddress.ip_network("0.0.0.0/8"),
     ipaddress.ip_network("10.0.0.0/8"),
     ipaddress.ip_network("100.64.0.0/10"),
@@ -40,6 +42,10 @@ def is_ip_forbidden(ip_str: str) -> bool:
         ip = ipaddress.ip_address(ip_str)
     except ValueError:
         return True
+
+    # Handle IPv4-mapped IPv6 addresses (e.g. ::ffff:127.0.0.1)
+    if ip.version == 6 and ip.ipv4_mapped is not None:
+        return is_ip_forbidden(str(ip.ipv4_mapped))
 
     # Handle RFC 6052 NAT64 Well-Known Prefix (64:ff9b::/96)
     if ip.version == 6 and ip in ipaddress.ip_network("64:ff9b::/96"):
